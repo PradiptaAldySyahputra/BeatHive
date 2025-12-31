@@ -1,4 +1,3 @@
-{{-- resources/views/tracks/index.blade.php --}}
 @extends('layouts.master')
 
 @section('title', 'Tracks – List | BeatHive')
@@ -10,7 +9,9 @@
   <link rel="stylesheet" href="{{ asset('assets/compiled/css/table-datatable-jquery.css') }}">
   <style>
     .filter-row .form-select, .filter-row .form-control { min-width: 160px; }
-    .dt-length, .dt-info, .dt-paging { margin-top: .75rem; }
+    .pagination-wrapper nav { display: flex; justify-content: flex-end; }
+    /* Loading state untuk tombol */
+    .btn.loading { opacity: 0.6; pointer-events: none; }
   </style>
 @endpush
 
@@ -23,14 +24,8 @@
         <h5 class="card-title mb-0">Tracks Table</h5>
         <div class="d-flex flex-wrap gap-2">
           @if(auth()->user()->role == 1)
-            {{-- Bulk import --}}
-            <a href="{{ route('tracks.bulk.import') }}" class="btn btn-outline-secondary btn-sm">
-              <i class="bi bi-upload"></i> Bulk Import
-            </a>
-            {{-- Add track --}}
-            <a href="{{ route('tracks.create') }}" class="btn btn-primary btn-sm">
-              <i class="bi bi-plus-circle"></i> Add Track
-            </a>
+            <a href="{{ route('tracks.bulk.import') }}" class="btn btn-outline-secondary btn-sm"><i class="bi bi-upload"></i> Bulk Import</a>
+            <a href="{{ route('tracks.create') }}" class="btn btn-primary btn-sm"><i class="bi bi-plus-circle"></i> Add Track</a>
           @endif
         </div>
       </div>
@@ -72,9 +67,7 @@
           </div>
           @if($q || $genreId || $published !== null || ($perPage ?? 50) != 50)
             <div class="col-6 col-md-auto">
-              <a href="{{ route('tracks.index') }}" class="btn btn-outline-secondary w-100">
-                <i class="bi bi-x-circle"></i> Reset
-              </a>
+              <a href="{{ route('tracks.index') }}" class="btn btn-outline-secondary w-100"><i class="bi bi-x-circle"></i> Reset</a>
             </div>
           @endif
         </div>
@@ -91,29 +84,20 @@
               <th>Artist</th>
               <th>Genre</th>
               <th>BPM / Key</th>
-              <th>Mood / Tags</th>
-              <th>Price (IDR)</th>
               <th>Duration</th>
-              <th>Release Date</th>
               <th>Status</th>
+              <th>Preview</th>
               <th>Actions</th>
-              <th class="d-none">CreatedAt</th>
             </tr>
           </thead>
           <tbody>
             @forelse($tracks as $track)
               <tr>
-                {{-- Cover --}}
+                {{-- FIX: Menggunakan Accessor cover_url --}}
                 <td style="width:70px">
-                  @php
-                    $cover = $track->cover_path && Storage::disk('public')->exists($track->cover_path)
-                      ? asset('storage/'.$track->cover_path)
-                      : asset('assets/compiled/svg/favicon.svg');
-                  @endphp
-                  <img src="{{ $cover }}" alt="cover" class="rounded" style="width:56px;height:56px;object-fit:cover">
+                  <img src="{{ $track->cover_url }}" alt="cover" class="rounded" style="width:56px;height:56px;object-fit:cover">
                 </td>
 
-                {{-- Title --}}
                 <td>
                   <div class="fw-semibold">
                     <a href="{{ route('tracks.show', $track) }}">{{ $track->title }}</a>
@@ -123,49 +107,16 @@
 
                 <td>{{ $track->artist }}</td>
                 <td>{{ optional($track->genre)->name ?? '-' }}</td>
+                <td>{{ $track->bpm ?? '-' }} / {{ $track->musical_key ?? '-' }}</td>
+                <td>{{ gmdate("i:s", $track->duration_seconds) }}</td>
 
-                <td>
-                  <span>{{ $track->bpm ?? '-' }}</span>
-                  <span class="text-muted">/</span>
-                  <span>{{ $track->musical_key ?? '-' }}</span>
-                </td>
-
-                <td>
-                  <div>{{ $track->mood ?? '-' }}</div>
-                  @if($track->tags)
-                    <small class="text-muted">{{ $track->tags }}</small>
-                  @endif
-                </td>
-
-                <td>
-                  @if(!is_null($track->price_idr))
-                    {{ number_format($track->price_idr, 0, ',', '.') }}
-                  @else
-                    -
-                  @endif
-                </td>
-
-                {{-- Duration --}}
-                <td>
-                  @php
-                    $dur = (int)($track->duration_seconds ?? 0);
-                    $mm = floor($dur / 60);
-                    $ss = str_pad($dur % 60, 2, '0', STR_PAD_LEFT);
-                  @endphp
-                  {{ $dur ? $mm.':'.$ss : '-' }}
-                </td>
-
-                <td>{{ $track->release_date?->format('Y-m-d') ?? '-' }}</td>
-
-                {{-- Status --}}
+                {{-- FIX: Tombol Status --}}
                 <td>
                   @if(auth()->user()->role == 1)
-                    <button
-                      type="button"
+                    <button type="button"
                       class="btn btn-sm publish-toggle {{ $track->is_published ? 'btn-success' : 'btn-outline-secondary' }}"
                       data-id="{{ $track->id }}"
-                      data-url="{{ route('tracks.publish', $track) }}"
-                      title="Toggle publish">
+                      data-url="{{ route('tracks.publish', $track) }}">
                       {{ $track->is_published ? 'Published' : 'Draft' }}
                     </button>
                   @else
@@ -175,62 +126,52 @@
                   @endif
                 </td>
 
-                {{-- Actions --}}
+                {{-- FIX: Menggunakan Accessor preview_url --}}
                 <td>
-                  @if(auth()->user()->role == 1)
-                    <div class="d-flex gap-1">
-                      <a href="{{ route('tracks.show', $track) }}" class="btn btn-sm btn-outline-secondary" title="View">
-                        <i class="bi bi-eye"></i>
-                      </a>
-                      <a href="{{ route('tracks.edit', $track) }}" class="btn btn-sm btn-outline-primary" title="Edit">
-                        <i class="bi bi-pencil"></i>
-                      </a>
-                      <form action="{{ route('tracks.destroy', $track) }}" method="POST"
-                            onsubmit="return confirm('Delete this track?')">
-                        @csrf @method('DELETE')
-                        <button class="btn btn-sm btn-outline-danger" title="Delete">
-                          <i class="bi bi-trash"></i>
-                        </button>
-                      </form>
-                    </div>
+                  @if($track->preview_url)
+                    <audio src="{{ $track->preview_url }}" controls preload="none" style="width:140px; height:30px;"></audio>
                   @else
-                    <a href="{{ route('tracks.show', $track) }}" class="btn btn-sm btn-outline-secondary" title="View">
-                      <i class="bi bi-eye"></i>
-                    </a>
-                  @endif
-
-                  {{-- Preview audio --}}
-                  @if($track->preview_path && Storage::disk('public')->exists($track->preview_path))
-                    <div class="mt-2">
-                      <audio src="{{ asset('storage/'.$track->preview_path) }}" controls preload="none" style="width:160px"></audio>
-                    </div>
+                    <span class="text-muted small">-</span>
                   @endif
                 </td>
 
-                <td class="d-none">{{ optional($track->created_at)->format('Y-m-d H:i:s') }}</td>
+                <td>
+                  <div class="d-flex gap-1">
+                    @if(auth()->user()->role == 1)
+                      <a href="{{ route('tracks.edit', $track) }}" class="btn btn-sm btn-outline-primary" title="Edit"><i class="bi bi-pencil"></i></a>
+                      <form action="{{ route('tracks.destroy', $track) }}" method="POST" onsubmit="return confirm('Delete this track?')">
+                        @csrf @method('DELETE')
+                        <button class="btn btn-sm btn-outline-danger" title="Delete"><i class="bi bi-trash"></i></button>
+                      </form>
+                    @endif
+                    <a href="{{ route('tracks.show', $track) }}" class="btn btn-sm btn-outline-secondary" title="View"><i class="bi bi-eye"></i></a>
+                  </div>
+                </td>
               </tr>
             @empty
               <tr>
-                <td colspan="12" class="text-center text-muted py-4">
-                  Belum ada data. <a href="{{ route('tracks.create') }}">Tambah track sekarang</a>.
-                </td>
+                <td colspan="10" class="text-center text-muted py-4">Belum ada data.</td>
               </tr>
             @endforelse
           </tbody>
         </table>
       </div>
 
-      @if(method_exists($tracks, 'links'))
-        <div class="mt-3 d-none">
-          {{ $tracks->links() }}
+      {{-- Pagination Manual --}}
+      @if($tracks->total() > 0)
+        <div class="d-flex justify-content-between align-items-center mt-3 flex-wrap">
+            <div class="text-muted small">
+                Showing {{ $tracks->firstItem() }} to {{ $tracks->lastItem() }} of {{ $tracks->total() }} entries
+            </div>
+            <div class="pagination-wrapper">
+                {{ $tracks->links() }}
+            </div>
         </div>
       @endif
     </div>
   </div>
   @else
-    <div class="alert alert-warning mt-4">
-      <strong>Harus login!</strong> Silakan <a href="{{ route('login') }}">login dulu</a>.
-    </div>
+    <div class="alert alert-warning mt-4">Harus login.</div>
   @endauth
 </section>
 @endsection
@@ -242,41 +183,51 @@
   <script>
     $(function () {
       $('#tracks-table').DataTable({
-        order: [[11, 'desc']],
-        columnDefs: [
-          { targets: [11], visible: false },
-          { orderable: false, targets: [0, 10] }
-        ],
-        pageLength: 10,
-        lengthMenu: [10, 25, 50, 100]
+        paging: false,
+        info: false,
+        searching: false,
+        ordering: false,
+        lengthChange: false
       });
 
-      // Toggle publish via AJAX hanya untuk admin
-      $(document).on('click', '.publish-toggle', function () {
+      // --- FIX LOGIC TOGGLE PUBLISH ---
+      $(document).on('click', '.publish-toggle', function (e) {
+        e.preventDefault(); // Mencegah reload
         const btn = $(this);
         const url = btn.data('url');
 
-        btn.prop('disabled', true);
+        // Loading state
+        btn.addClass('loading');
+        const originalText = btn.text();
+        btn.text('...');
 
         fetch(url, {
           method: 'PATCH',
           headers: {
             'X-CSRF-TOKEN': '{{ csrf_token() }}',
-            'Accept': 'application/json'
+            'Accept': 'application/json',
+            'Content-Type': 'application/json'
           }
         })
-        .then(res => res.json())
-        .then(json => {
-          const isPublished = !!json.is_published;
-          btn.toggleClass('btn-success', isPublished);
-          btn.toggleClass('btn-outline-secondary', !isPublished);
-          btn.text(isPublished ? 'Published' : 'Draft');
+        .then(res => {
+            if (!res.ok) throw new Error('Network err');
+            return res.json();
         })
-        .catch(() => {
-          alert('Gagal toggle publish. Coba lagi.');
+        .then(json => {
+          // Update tombol dengan tegas (Hapus dulu, baru tambah class yang benar)
+          if (json.is_published) {
+            btn.removeClass('btn-outline-secondary').addClass('btn-success').text('Published');
+          } else {
+            btn.removeClass('btn-success').addClass('btn-outline-secondary').text('Draft');
+          }
+        })
+        .catch(err => {
+          console.error(err);
+          alert('Gagal update status.');
+          btn.text(originalText); // Kembalikan text jika gagal
         })
         .finally(() => {
-          btn.prop('disabled', false);
+          btn.removeClass('loading');
         });
       });
     });

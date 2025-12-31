@@ -14,6 +14,7 @@
   @php
     use Illuminate\Support\Str;
 
+    // Helper format harga singkat (K)
     $fmtShort = function ($price) {
         if (!$price || $price == 0) return "FREE";
         $th = $price / 1000;
@@ -23,6 +24,7 @@
         return "Rp {$short}k";
     };
 
+    // Helper format harga penuh
     $fmtFull = function ($price) {
         if (!$price || $price == 0) return "Free";
         return "Rp " . number_format($price, 0, ',', '.');
@@ -33,75 +35,84 @@
     <div class="row justify-content-center">
       <div class="col-12 col-xl-10">
 
+        {{-- Add New Button (Admin Only) --}}
+        @if(auth()->check() && auth()->user()->role == 1)
+        <div class="text-end mb-4">
+            <a href="{{ route('sound_licenses.create') }}" class="btn btn-primary">
+                <i class="bi bi-plus-lg"></i> Add New License
+            </a>
+        </div>
+        @endif
+
         <div class="row g-4 justify-content-center">
 
           @forelse($licenses as $lic)
-            @php
-              $lines = preg_split("/\r\n|\n|\r/", trim($lic->description));
-              $lines = array_filter($lines, fn($l) => trim($l) !== '');
-            @endphp
-
             <div class="col-md-4 d-flex">
 
-              <div class="card w-100 h-100 shadow-lg pricing-card d-flex flex-column">
+              {{-- Highlight Card Logic (misal: 'personal' di tengah atau highlight=1) --}}
+              @php 
+                $isHighlight = ($lic->type === 'personal'); // Contoh logika highlight
+              @endphp
+
+              <div class="card w-100 h-100 shadow-lg pricing-card d-flex flex-column {{ $isHighlight ? 'border-primary' : '' }}" 
+                   style="{{ $isHighlight ? 'transform: scale(1.05); z-index: 2;' : '' }}">
                 
                 {{-- HEADER --}}
-                <div class="card-header text-center py-3 {{ $loop->iteration == 2 ? 'bg-dark text-white' : '' }}">
+                <div class="card-header text-center py-3 {{ $isHighlight ? 'bg-primary text-white' : 'bg-white' }}">
                   
-                  <h4 class="card-title mb-1">{{ $lic->name }}</h4>
-                  <p class="mb-0 small {{ $loop->iteration == 2 ? 'text-white-50' : 'text-muted' }}">
-                    {{ $fmtFull($lic->price) }}
+                  <h4 class="card-title mb-1 {{ $isHighlight ? 'text-white' : '' }}">{{ $lic->name }}</h4>
+                  <p class="mb-0 small {{ $isHighlight ? 'text-white-50' : 'text-muted' }}">
+                    {{ $lic->description ?? 'License Plan' }}
                   </p>
 
                   {{-- ADMIN ACTION --}}
-                  @can('admin-only')
+                  @if(auth()->check() && auth()->user()->role == 1)
                     <div class="position-absolute top-0 end-0 m-2">
                       <a href="{{ route('sound_licenses.edit', $lic->id) }}"
-                         class="btn btn-warning btn-sm me-1">
+                         class="btn btn-warning btn-sm me-1" style="--bs-btn-padding-y: .25rem; --bs-btn-padding-x: .5rem; font-size: .75rem;">
                         <i class="bi bi-pencil"></i>
                       </a>
                       <form action="{{ route('sound_licenses.destroy', $lic->id) }}" 
                             method="POST" class="d-inline"
                             onsubmit="return confirm('Delete this license?')">
                         @csrf @method('DELETE')
-                        <button class="btn btn-danger btn-sm">
+                        <button class="btn btn-danger btn-sm" style="--bs-btn-padding-y: .25rem; --bs-btn-padding-x: .5rem; font-size: .75rem;">
                           <i class="bi bi-trash"></i>
                         </button>
                       </form>
                     </div>
-                  @endcan
+                  @endif
 
                 </div>
 
                 {{-- BODY --}}
-                <div class="card-body text-center py-3 d-flex flex-column">
+                <div class="card-body text-center py-4 d-flex flex-column">
 
-                  <h1 class="price mb-3 {{ $loop->iteration == 2 ? 'text-white' : '' }}">
+                  <h1 class="price mb-3">
                     {{ $fmtShort($lic->price) }}
                   </h1>
+                  <small class="text-muted mb-4 d-block">per track</small>
 
-                  @if(!empty($lines))
-                    <ul class="text-start small mb-0 {{ $loop->iteration == 2 ? 'text-white' : '' }}">
-                      @foreach($lines as $line)
-                        <li>
-                          <i class="bi bi-check-circle{{ $loop->iteration == 2 ? '-fill' : '' }}"></i>
-                          {{ $line }}
+                  {{-- FEATURES LIST --}}
+                  @if(!empty($lic->features) && is_array($lic->features))
+                    <ul class="text-start small mb-0 list-unstyled mx-auto" style="max-width: 80%;">
+                      @foreach($lic->features as $feature)
+                        <li class="mb-2 d-flex align-items-start">
+                          <i class="bi bi-check-circle-fill text-success me-2 mt-1"></i>
+                          <span>{{ $feature }}</span>
                         </li>
                       @endforeach
                     </ul>
                   @else
-                    <p class="text-muted small">
-                      {{ Str::limit($lic->description ?? 'No description', 100) }}
-                    </p>
+                    <p class="text-muted small fst-italic">No features listed.</p>
                   @endif
 
                 </div>
 
                 {{-- FOOTER --}}
                 <div class="card-footer bg-transparent border-0 mt-auto py-3">
-                  <button 
-                    class="btn {{ $loop->iteration == 2 ? 'btn-outline-light' : 'btn-primary' }} w-100 btn-sm">
-                    Choose Plan
+                  <button class="btn {{ $isHighlight ? 'btn-primary' : 'btn-outline-primary' }} w-100">
+                    Select Plan
                   </button>
                 </div>
 
@@ -109,15 +120,16 @@
             </div>
 
           @empty
-            <div class="text-center text-muted py-5">
-              No licenses found.
+            <div class="col-12 text-center text-muted py-5">
+              <i class="bi bi-inbox fs-1 d-block mb-3"></i>
+              No licenses found. Please add one.
             </div>
           @endforelse
 
         </div>
 
         {{-- Pagination --}}
-        <div class="mt-4">
+        <div class="mt-4 d-flex justify-content-center">
           {{ $licenses->links() }}
         </div>
 
@@ -132,21 +144,14 @@
 <style>
   .pricing-card {
     border-radius: 1rem;
+    transition: transform 0.3s;
   }
-
+  .pricing-card:hover {
+    transform: translateY(-5px);
+  }
   .pricing-card .price {
-    font-size: 2.4rem;
-    font-weight: 700;
-  }
-
-  .pricing-card ul li i {
-    color: #28a745;
-    margin-right: 4px;
-  }
-
-  .card-highlighted {
-    transform: translateY(-6px);
-    box-shadow: 0 20px 40px rgba(0,0,0,.25) !important;
+    font-size: 2.5rem;
+    font-weight: 800;
   }
 </style>
 @endpush

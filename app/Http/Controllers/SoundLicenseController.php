@@ -8,17 +8,18 @@ use Illuminate\Http\Request;
 class SoundLicenseController extends Controller
 {
     /**
-     * List all licenses (paginated).
+     * Menampilkan daftar lisensi.
      */
     public function index()
     {
-        $licenses = SoundLicense::latest()->paginate(10);
+        // Diurutkan berdasarkan sort_order (kecil ke besar) agar tampilan di pricing table rapi
+        $licenses = SoundLicense::orderBy('sort_order', 'asc')->paginate(10);
 
         return view('sound_licenses.index', compact('licenses'));
     }
 
     /**
-     * Show create form.
+     * Form tambah lisensi baru.
      */
     public function create()
     {
@@ -26,41 +27,54 @@ class SoundLicenseController extends Controller
     }
 
     /**
-     * Store new license.
+     * Simpan lisensi baru ke database.
      */
     public function store(Request $request)
     {
-        $data = $request->validate([
-            'name'        => 'required|max:100|unique:sound_licenses,name',
-            'price'       => 'nullable|numeric|min:0',
+        $request->validate([
+            'name'        => 'required|string|max:100|unique:sound_licenses,name',
+            'type'        => 'required|string|max:50', // e.g. personal, commercial
+            'price'       => 'required|numeric|min:0',
             'description' => 'nullable|string',
-            // kolom baru
-            'highlight'   => 'sometimes|boolean',
-            'features'    => 'nullable|string', // textarea, 1 fitur per baris
+            'sort_order'  => 'nullable|integer',
+            'features'    => 'nullable|string', // Input dari textarea (string)
         ]);
 
-        // convert textarea -> array fitur
-        $features = null;
-        if (!empty($data['features'])) {
-            $lines    = preg_split("/\r\n|\n|\r/", $data['features']);
+        // Logic: Konversi String Textarea -> Array JSON
+        $features = [];
+        if ($request->filled('features')) {
+            // Pecah berdasarkan baris baru (\n), hapus spasi, hapus baris kosong
+            $lines = preg_split("/\r\n|\n|\r/", $request->features);
             $features = array_values(array_filter(array_map('trim', $lines)));
         }
 
         SoundLicense::create([
-            'name'        => $data['name'],
-            'description' => $data['description'] ?? null,
-            'price'       => $data['price'] ?? 0,
-            'highlight'   => $request->boolean('highlight'),
-            'features'    => $features,
+            'name'        => $request->name,
+            'type'        => $request->type, // Kolom baru
+            'description' => $request->description,
+            'price'       => $request->price,
+            'sort_order'  => $request->sort_order ?? 0, // Kolom baru
+            'features'    => $features, // Disimpan otomatis sebagai JSON oleh Model Casts
         ]);
 
         return redirect()
             ->route('sound_licenses.index')
-            ->with('success', 'License added successfully!');
+            ->with('success', 'License created successfully!');
     }
 
     /**
-     * Show edit form.
+     * Menampilkan detail lisensi.
+     * Method ini PENTING ada jika menggunakan Route::resource
+     * untuk mencegah error "Method show does not exist".
+     */
+    public function show(SoundLicense $sound_license)
+    {
+        // Redirect ke edit saja karena detail sudah terlihat di index/edit
+        return redirect()->route('sound_licenses.edit', $sound_license);
+    }
+
+    /**
+     * Form edit lisensi.
      */
     public function edit(SoundLicense $sound_license)
     {
@@ -68,39 +82,45 @@ class SoundLicenseController extends Controller
     }
 
     /**
-     * Update existing license.
+     * Update data lisensi.
      */
     public function update(Request $request, SoundLicense $sound_license)
     {
-        $data = $request->validate([
-            'name'        => 'required|max:100|unique:sound_licenses,name,' . $sound_license->id,
-            'price'       => 'nullable|numeric|min:0',
+        $request->validate([
+            'name'        => 'required|string|max:100|unique:sound_licenses,name,' . $sound_license->id,
+            'type'        => 'required|string|max:50',
+            'price'       => 'required|numeric|min:0',
             'description' => 'nullable|string',
-            'highlight'   => 'sometimes|boolean',
+            'sort_order'  => 'nullable|integer',
             'features'    => 'nullable|string',
         ]);
 
-        $features = null;
-        if (!empty($data['features'])) {
-            $lines    = preg_split("/\r\n|\n|\r/", $data['features']);
+        // Logic: Konversi String Textarea -> Array JSON
+        $features = [];
+        if ($request->filled('features')) {
+            $lines = preg_split("/\r\n|\n|\r/", $request->features);
             $features = array_values(array_filter(array_map('trim', $lines)));
+        } else {
+            // Jika kosong, set array kosong (agar tidak null di JSON)
+            $features = [];
         }
 
         $sound_license->update([
-            'name'        => $data['name'],
-            'description' => $data['description'] ?? null,
-            'price'       => $data['price'] ?? 0,
-            'highlight'   => $request->boolean('highlight'),
+            'name'        => $request->name,
+            'type'        => $request->type,
+            'description' => $request->description,
+            'price'       => $request->price,
+            'sort_order'  => $request->sort_order ?? 0,
             'features'    => $features,
         ]);
 
         return redirect()
             ->route('sound_licenses.index')
-            ->with('success', 'License updated!');
+            ->with('success', 'License updated successfully!');
     }
 
     /**
-     * Delete license.
+     * Hapus lisensi.
      */
     public function destroy(SoundLicense $sound_license)
     {
@@ -108,6 +128,6 @@ class SoundLicenseController extends Controller
 
         return redirect()
             ->route('sound_licenses.index')
-            ->with('success', 'License deleted.');
+            ->with('success', 'License deleted successfully.');
     }
 }

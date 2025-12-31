@@ -3,246 +3,152 @@
 namespace App\Http\Controllers;
 
 use App\Models\Order;
-use App\Models\User;
+use App\Models\OrderItem;
+use App\Models\SubscriptionPlan;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Log;
 use Midtrans\Config;
 use Midtrans\Snap;
 
 class PricingController extends Controller
 {
-    public function __construct()
-    {
-        // Setup sederhana seperti di video YANG SUDAH WORK
+    public function __construct() {
         Config::$serverKey = env('MIDTRANS_SERVER_KEY');
         Config::$isProduction = false;
         Config::$isSanitized = true;
         Config::$is3ds = true;
     }
 
-    /**
-     * Display pricing page
-     */
-    public function index()
-    {
-        $pricingConfig = config('pricing.plans');
-        
-        return view('pricing.index', [
-            'plans' => $pricingConfig,
-            'priceBasic' => $pricingConfig['basic']['price'],
-            'priceCreator' => $pricingConfig['entrepreneur']['price'],
-            'pricePro' => $pricingConfig['professional']['price'],
-        ]);
+    public function index() {
+        // Ambil plan aktif dari Database Admin
+        $plans = SubscriptionPlan::where('is_active', true)->get();
+        return view('pricing.index', compact('plans'));
     }
 
-    /**
-     * Checkout process
-     */
-    public function checkout(Request $request)
-    {
-        $request->validate([
-            'package' => 'required|in:basic,entrepreneur,professional'
-        ]);
+    public function checkout(Request $request) {
+        $user = Auth::user();
+        $packageSlug = $request->package; // NULL jika Checkout Keranjang
 
-        $user = auth()->user();
-        $package = $request->package;
-
-        Log::info('Checkout initiated for package: ' . $package);
-
-        // Check if user already has this package
-        if ($user->hasPackage($package) && $user->hasActivePackage()) {
-            return redirect()->route('pricing.index')
-                ->with('info', 'Anda sudah berlangganan paket ' . ucfirst($package));
-        }
-
-        // Get price from config - SATU SUMBER KEBENARAN
-        $pricingConfig = config('pricing.plans');
-        $amount = $pricingConfig[$package]['price'];
-
-        // Handle free package (basic)
-        if ($package === 'basic') {
-            return $this->activateFreePackage($user, $package);
-        }
-
+        DB::beginTransaction();
         try {
-            // Buat order ID
             $orderId = 'BH-' . time() . '-' . rand(1000, 9999);
+            $amount = 0;
+            $itemDetails = [];
+            $orderType = 'subscription';
 
-            // Parameter transaction
-            $params = [
-                'transaction_details' => [
-                    'order_id' => $orderId,
-                    'gross_amount' => $amount,
-                ],
-                'customer_details' => [
-                    'first_name' => $user->name,
-                    'email' => $user->email,
-                    'phone' => $user->phone ?? '08123456789',
-                ],
-                'item_details' => [
-                    [
-                        'id' => $package,
-                        'price' => $amount,
+            // === SKENARIO 1: LANGGANAN ===
+            if ($packageSlug) {
+                $plan = SubscriptionPlan::where('slug', $packageSlug)->firstOrFail();
+                
+                // Cek jika user sudah aktif paket ini (kecuali free)
+                if ($plan->price > 0 && $user->hasPackage($packageSlug) && $user->hasActivePackage()) {
+                    return redirect()->route('pricing.index')->with('info', 'Paket Anda masih aktif.');
+                }
+                $amount = $plan->price;
+                $orderType = 'subscription';
+                $itemDetails[] = [
+                    'id' => $packageSlug, 
+                    'price' => (int)$amount, 
+                    'quantity' => 1, 
+                    'name' => substr($plan->name . ' Subscription', 0, 50)
+                ];
+            } 
+            // === SKENARIO 2: BELI CART (SATUAN) ===
+            else {
+                $cart = session()->get('cart', []);
+                if (empty($cart)) return back()->with('error', 'Keranjang kosong.');
+
+                $orderType = 'purchase';
+                foreach ($cart as $c) {
+                    $amount += $c['price'];
+                    $itemDetails[] = [
+                        'id' => $c['item_id'] . '-' . rand(100,999), 
+                        'price' => (int)$c['price'],
                         'quantity' => 1,
-                        'name' => $pricingConfig[$package]['display_name'] . ' Package - BeatHive',
-                    ]
-                ]
-            ];
+                        'name' => substr($c['title'], 0, 40)
+                    ];
+                }
+            }
 
-            Log::info('Calling Snap API with params:', $params);
+            // MIDTRANS TOKEN GENERATION
+            $snapToken = null;
+            if ($amount > 0) {
+                $params = [
+                    'transaction_details' => ['order_id' => $orderId, 'gross_amount' => (int)$amount],
+                    'customer_details' => ['first_name' => $user->name, 'email' => $user->email],
+                    'item_details' => $itemDetails
+                ];
+                $snapToken = Snap::getSnapToken($params);
+            }
 
-            // Get Snap Token
-            $snapToken = Snap::getSnapToken($params);
-
-            Log::info('Snap token received successfully');
-
-            // Simpan order ke database
+            // SIMPAN ORDER UTAMA
             $order = Order::create([
                 'user_id' => $user->id,
                 'order_id' => $orderId,
-                'package' => $package,
+                'type' => $orderType,
+                'package' => $packageSlug, // Null jika purchase
                 'amount' => $amount,
-                'status' => 'pending',
+                'status' => ($amount > 0) ? 'pending' : 'success', // Gratis lgsg sukses
                 'snap_token' => $snapToken,
             ]);
 
-            return view('payment.checkout', [
-                'snapToken' => $snapToken,
-                'order' => $order
-            ]);
+            // JIKA PURCHASE: PINDAHKAN CART KE DB ORDER_ITEMS
+            if ($orderType === 'purchase') {
+                $cart = session()->get('cart', []);
+                foreach ($cart as $item) {
+                    OrderItem::create([
+                        'order_id' => $order->id,
+                        'sound_license_id' => $item['license_id'],
+                        'price' => $item['price'],
+                        'track_id' => ($item['item_type'] == 'track') ? $item['item_id'] : null,
+                        'sound_effect_id' => ($item['item_type'] == 'sfx') ? $item['item_id'] : null,
+                    ]);
+                }
+                // Jika total 0 (gratis/promo), hapus cart sekarang. Jika bayar, hapus nanti setelah sukses.
+                if ($amount == 0) session()->forget('cart');
+            }
+
+            // AKTIVASI LANGSUNG JIKA GRATIS (BASIC)
+            if ($amount == 0 && $packageSlug) {
+                $this->activateSubscription($user, $packageSlug);
+                DB::commit();
+                return redirect()->route('dashboard')->with('success', 'Paket berhasil diaktifkan.');
+            }
+
+            DB::commit();
+            return view('payment.checkout', compact('snapToken', 'order'));
 
         } catch (\Exception $e) {
-            Log::error('Checkout Error: ' . $e->getMessage());
-            return redirect()->route('pricing.index')
-                ->with('error', 'Terjadi kesalahan: ' . $e->getMessage());
+            DB::rollBack();
+            return back()->with('error', 'Error: ' . $e->getMessage());
         }
     }
 
-    // ... method activateFreePackage tetap sama
-
-
-    /**
-     * Get package price
-     */
-    private function getPackagePrice($package)
-    {
-        $prices = [
-            'basic' => 0,
-            'entrepreneur' => 159000,
-            'professional' => 299000,
-        ];
-
-        return $prices[$package];
-    }
-
-    /**
-     * Activate free package
-     */
-    private function activateFreePackage($user, $package)
-    {
-        try {
-            $user->update([
-                'package' => $package,
-                'package_activated_at' => now(),
-                'package_expires_at' => now()->addMonth()
-            ]);
+    // Callback / Handler Sukses
+    public function paymentSuccess(Request $request) {
+        $order = Order::where('order_id', $request->order_id)->first();
+        if ($order && $order->status !== 'success') {
+            $order->update(['status' => 'success']);
             
-            Log::info("Basic package activated for user: {$user->id}");
-            
-            return redirect()->route('dashboard')
-                ->with('success', 'Paket Basic berhasil diaktifkan! Selamat menikmati musik gratis.');
-
-        } catch (\Exception $e) {
-            Log::error("Error activating basic package: " . $e->getMessage());
-            
-            return redirect()->route('pricing.index')
-                ->with('error', 'Terjadi kesalahan saat mengaktifkan paket. Silakan coba lagi.');
-        }
-    }
-
-    /**
-     * Payment success page - METHOD YANG DIPANGGIL OLEH ROUTE
-     */
-    public function paymentSuccess(Request $request)
-    {
-        $orderId = $request->order_id;
-        $order = null;
-        
-        // Update order status jika perlu
-        if ($orderId) {
-            $order = Order::where('order_id', $orderId)->first();
-            if ($order) {
-                $order->update(['status' => 'success']);
-                $order->user->update([
-                    'package' => $order->package,
-                    'package_activated_at' => now(),
-                    'package_expires_at' => now()->addMonth()
-                ]);
+            if ($order->type === 'subscription') {
+                $this->activateSubscription($order->user, $order->package);
+            } elseif ($order->type === 'purchase') {
+                session()->forget('cart'); // Hapus cart setelah bayar sukses
             }
         }
-
         return view('payment.success', compact('order'));
     }
 
-    /**
-     * Payment pending page - METHOD YANG DIPANGGIL OLEH ROUTE
-     */
-    public function paymentPending(Request $request)
-    {
-        $orderId = $request->order_id;
-        $order = null;
-        
-        if ($orderId) {
-            $order = Order::where('order_id', $orderId)->first();
-        }
-
-        return view('payment.pending', compact('order'));
-    }
-
-    /**
-     * Payment error page - METHOD YANG DIPANGGIL OLEH ROUTE
-     */
-    public function paymentError(Request $request)
-    {
-        $orderId = $request->order_id;
-        $order = null;
-        
-        if ($orderId) {
-            $order = Order::where('order_id', $orderId)->first();
-            if ($order) {
-                $order->update(['status' => 'failed']);
-            }
-        }
-
-        return view('payment.error', compact('order'));
-    }
-
-    /**
-     * Payment finish handler (jika ada route ini)
-     */
-    public function paymentFinish(Request $request)
-    {
-        $orderId = $request->order_id;
-        $order = Order::where('order_id', $orderId)->first();
-
-        if ($order) {
-            return $this->paymentSuccess($request);
-        }
-
-        return redirect()->route('pricing.index');
-    }
-
-    /**
-     * Payment notification handler (webhook)
-     */
-    public function paymentNotification(Request $request)
-    {
-        // Untuk sementara, redirect ke success
-        $orderId = $request->order_id;
-        if ($orderId) {
-            return $this->paymentSuccess($request);
-        }
-
-        return response()->json(['status' => 'ok']);
+    // Helper Aktivasi Paket
+    private function activateSubscription($user, $packageSlug) {
+        $plan = SubscriptionPlan::where('slug', $packageSlug)->first();
+        $days = $plan ? $plan->duration_days : 30;
+        $user->update([
+            'package' => $packageSlug, 
+            'package_activated_at' => now(), 
+            'package_expires_at' => now()->addDays($days)
+        ]);
     }
 }

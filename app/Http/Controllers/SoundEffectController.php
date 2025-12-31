@@ -42,6 +42,23 @@ class SoundEffectController extends Controller
         ]);
     }
 
+    //Tampilkan kategori
+        public function showCategory(Request $request, $categorySlug = null)
+    {
+    // Jika categorySlug null, ambil dari route name
+    if (!$categorySlug) {
+        $categorySlug = $request->route()->getName();
+    }
+    
+    $category = SoundCategory::where('slug', $categorySlug)->firstOrFail();
+    
+    $soundEffects = SoundEffect::where('category_id', $category->id)
+        ->where('is_active', true)
+        ->paginate(12);
+    
+    return view('sound_effects.category-index', compact('soundEffects', 'category'));
+    }
+
     /**
      * Halaman LIST SFX (yang lama, ada player).
      */
@@ -310,7 +327,7 @@ class SoundEffectController extends Controller
     public function browse(Request $request)
 {
     $q          = trim($request->get('q', ''));
-    $categoryId = $request->get('category');
+    $categoryParam = $request->get('category');
     $subId      = $request->get('subcategory');
     $sort       = $request->get('sort', 'popular');
 
@@ -329,8 +346,10 @@ class SoundEffectController extends Controller
     $currentCategory    = null;
     $currentSubcategory = null;
 
-    if ($categoryId) {
-        $currentCategory = SoundCategory::findOrFail($categoryId);
+    if ($categoryParam) {
+    $currentCategory = SoundCategory::where('slug', $categoryParam)
+        ->orWhere('id', $categoryParam)
+        ->firstOrFail();
     }
 
     if ($subId) {
@@ -398,3 +417,4 @@ class SoundEffectController extends Controller
 }
 
 }
+

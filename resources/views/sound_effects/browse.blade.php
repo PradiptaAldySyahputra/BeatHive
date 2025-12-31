@@ -244,7 +244,7 @@
   {{-- ============ PAGINATION ============ --}}
   @if($hasSounds && method_exists($sounds, 'links'))
     <div class="epidemic-pagination">
-      {{ $sounds->withQueryString()->links('vendor.pagination.simple') }}
+      {{ $sounds->withQueryString()->links('vendor.pagination.default') }}
     </div>
   @endif
 

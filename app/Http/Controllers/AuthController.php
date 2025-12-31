@@ -91,16 +91,21 @@ class AuthController extends Controller
             $user->forceFill($fills)->save();
         }
 
+       // =========================
+        // ROLE-BASED REDIRECT (FINAL)
+        // =========================
         $role = (int) ($user->role ?? self::ROLE_USER);
 
-        // Arahkan sesuai role (sementara semua ke home)
-        switch ($role) {
-            case self::ROLE_ADMIN:
-            case self::ROLE_AUTHOR:
-            case self::ROLE_USER:
-            default:
-                return redirect()->intended(route('home'));
-        }
+        return match ($role) {
+            self::ROLE_ADMIN,
+            self::ROLE_AUTHOR => redirect('/dashboard')
+                ->with('success', 'Login berhasil.'),
+
+            self::ROLE_USER   => redirect('/discover')
+                ->with('success', 'Login berhasil.'),
+
+            default           => redirect('/'),
+        };
     }
 
     public function register(Request $request)
@@ -132,7 +137,7 @@ class AuthController extends Controller
         Auth::login($user, $request->boolean('remember'));
         $request->session()->regenerate(); 
 
-        return redirect()->intended(route('home'))->with('success', 'Registrasi berhasil.');
+        return redirect('/discover')->with('success', 'Registrasi berhasil.');
     }
 
     // Kirim link reset password via email

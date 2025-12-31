@@ -2,29 +2,27 @@
 
 namespace App\Models;
 
-use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Factories\HasFactory;
 
 class SoundLicense extends Model
 {
     use HasFactory;
 
     protected $fillable = [
-        'name',
-        'description',
-        'price',
-        'highlight',
-        'features',
+        'name', 'type', 'description', 'price', 
+        'features', 'sort_order'
     ];
 
     protected $casts = [
-        'price'     => 'decimal:2',
-        'highlight' => 'boolean',
-        'features'  => 'array', // otomatis JSON ⇆ array
+        'price'      => 'decimal:2',
+        'features'   => 'array', // Otomatis convert JSON DB <-> Array PHP
+        'sort_order' => 'integer',
     ];
 
-    public function soundEffects()
+    // Helper format harga Rp
+    public function getPriceFormattedAttribute()
     {
-        return $this->hasMany(SoundEffect::class, 'license_type_id');
+        return 'Rp ' . number_format($this->price, 0, ',', '.');
     }
 }

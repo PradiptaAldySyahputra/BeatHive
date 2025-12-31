@@ -1,238 +1,105 @@
-{{-- resources/views/tracks/edit.blade.php --}}
 @extends('layouts.master')
-
-@section('title', 'Edit Track | BeatHive')
-@section('heading', 'Edit Track')
-@section('subheading', 'Perbarui metadata, file, dan status publikasi track.')
+@section('title', 'Edit Track')
 
 @section('content')
-<section class="section">
-  <div class="mb-3">
-    <a href="{{ route('tracks.index') }}" class="btn btn-sm btn-light">
-      <i class="bi bi-arrow-left"></i> Back to Tracks
-    </a>
-    <a href="{{ route('tracks.show', $track) }}" class="btn btn-sm btn-outline-secondary">
-      <i class="bi bi-eye"></i> View
-    </a>
-    <form action="{{ route('tracks.publish', $track) }}" method="POST" class="d-inline">
-      @csrf @method('PATCH')
-      <button class="btn btn-sm {{ $track->is_published ? 'btn-warning' : 'btn-success' }}">
-        <i class="bi {{ $track->is_published ? 'bi-eye-slash' : 'bi-cloud-upload' }}"></i>
-        {{ $track->is_published ? 'Unpublish' : 'Publish' }}
-      </button>
-    </form>
+<div class="container content-wrapper">
+  <div class="page-heading">
+      <h3>Edit Track: {{ $track->title }}</h3>
+      <p class="text-muted">Slug: {{ $track->slug }}</p>
   </div>
 
-  <form action="{{ route('tracks.update', $track) }}" method="POST" enctype="multipart/form-data" class="card">
-    @csrf
-    @method('PUT')
-
-    <div class="card-header">
-      <h5 class="card-title mb-0">Edit: {{ $track->title }}</h5>
-      <small class="text-muted">Slug: <code>{{ $track->slug }}</code></small>
-    </div>
-
+  <form action="{{ route('tracks.update', $track) }}" method="POST" enctype="multipart/form-data" class="card shadow-sm">
+    @csrf @method('PUT')
+    
     <div class="card-body">
-      <div class="row g-4">
-        {{-- LEFT: Metadata --}}
-        <div class="col-12 col-lg-8">
-          {{-- Flash messages --}}
-          @if(session('success'))
-            <div class="alert alert-success">{{ session('success') }}</div>
-          @endif
-          @if(session('error'))
-            <div class="alert alert-danger">{{ session('error') }}</div>
-          @endif
-
-          {{-- Global errors --}}
-          @if ($errors->any())
-            <div class="alert alert-danger">
-              <div class="fw-semibold mb-1">Please fix the following:</div>
-              <ul class="mb-0">
-                @foreach ($errors->all() as $err)
-                  <li>{{ $err }}</li>
-                @endforeach
-              </ul>
+      <div class="row">
+        {{-- Metadata Form --}}
+        <div class="col-md-7 border-end">
+            <h5 class="mb-3">Metadata</h5>
+            
+            <div class="row mb-3">
+                <div class="col-6">
+                    <label class="form-label">Title</label>
+                    <input type="text" name="title" class="form-control" value="{{ old('title', $track->title) }}" required>
+                </div>
+                <div class="col-6">
+                    <label class="form-label">Artist</label>
+                    <input type="text" name="artist" class="form-control" value="{{ old('artist', $track->artist) }}" required>
+                </div>
             </div>
-          @endif
-
-          <div class="row g-3">
-            <div class="col-md-8">
-              <label class="form-label">Title <span class="text-danger">*</span></label>
-              <input type="text" name="title" class="form-control @error('title') is-invalid @enderror"
-                     value="{{ old('title', $track->title) }}" maxlength="255" required>
-              @error('title') <div class="invalid-feedback">{{ $message }}</div> @enderror
-            </div>
-
-            <div class="col-md-4">
-              <label class="form-label">Artist <span class="text-danger">*</span></label>
-              <input type="text" name="artist" class="form-control @error('artist') is-invalid @enderror"
-                     value="{{ old('artist', $track->artist) }}" maxlength="255" required>
-              @error('artist') <div class="invalid-feedback">{{ $message }}</div> @enderror
+            
+            <div class="row mb-3">
+                <div class="col-4">
+                    <label class="form-label">Genre</label>
+                    <select name="genre_id" class="form-select" required>
+                        @foreach($genres as $g)
+                            <option value="{{ $g->id }}" @selected($track->genre_id == $g->id)>{{ $g->name }}</option>
+                        @endforeach
+                    </select>
+                </div>
+                <div class="col-4">
+                    <label class="form-label">BPM</label>
+                    <input type="number" name="bpm" class="form-control" value="{{ old('bpm', $track->bpm) }}">
+                </div>
+                <div class="col-4">
+                    <label class="form-label">Key</label>
+                    <input type="text" name="musical_key" class="form-control" value="{{ old('musical_key', $track->musical_key) }}">
+                </div>
             </div>
 
-            <div class="col-md-6">
-              <label class="form-label">Genre <span class="text-danger">*</span></label>
-              <select name="genre_id" class="form-select @error('genre_id') is-invalid @enderror" required>
-                <option value="" disabled {{ old('genre_id', $track->genre_id) ? '' : 'selected' }}>-- Pilih genre --</option>
-                @foreach($genres as $g)
-                  <option value="{{ $g->id }}" {{ (int)old('genre_id', $track->genre_id) === $g->id ? 'selected' : '' }}>
-                    {{ $g->name }}
-                  </option>
-                @endforeach
-              </select>
-              @error('genre_id') <div class="invalid-feedback">{{ $message }}</div> @enderror
+            <div class="mb-3">
+                <label class="form-label">Tags</label>
+                <input type="text" name="tags" class="form-control" value="{{ old('tags', $track->tags) }}">
             </div>
 
-            <div class="col-md-3">
-              <label class="form-label">BPM</label>
-              <input type="number" name="bpm" min="40" max="220"
-                     class="form-control @error('bpm') is-invalid @enderror"
-                     value="{{ old('bpm', $track->bpm) }}">
-              @error('bpm') <div class="invalid-feedback">{{ $message }}</div> @enderror
+            <div class="mb-3">
+                <label class="form-label">Description</label>
+                <textarea name="description" class="form-control" rows="3">{{ old('description', $track->description) }}</textarea>
             </div>
 
-            <div class="col-md-3">
-              <label class="form-label">Key</label>
-              <input type="text" name="musical_key" maxlength="8"
-                     class="form-control @error('musical_key') is-invalid @enderror"
-                     value="{{ old('musical_key', $track->musical_key) }}">
-              @error('musical_key') <div class="invalid-feedback">{{ $message }}</div> @enderror
-            </div>
-
-            <div class="col-md-6">
-              <label class="form-label">Mood</label>
-              <input type="text" name="mood" maxlength="100"
-                     class="form-control @error('mood') is-invalid @enderror"
-                     value="{{ old('mood', $track->mood) }}">
-              @error('mood') <div class="invalid-feedback">{{ $message }}</div> @enderror
-            </div>
-
-            <div class="col-md-6">
-              <label class="form-label">Tags (comma separated)</label>
-              <input type="text" name="tags" maxlength="255"
-                     class="form-control @error('tags') is-invalid @enderror"
-                     value="{{ old('tags', $track->tags) }}">
-              @error('tags') <div class="invalid-feedback">{{ $message }}</div> @enderror
-            </div>
-
-            <div class="col-12">
-              <label class="form-label">Description</label>
-              <textarea name="description" rows="4"
-                        class="form-control @error('description') is-invalid @enderror"
-              >{{ old('description', $track->description) }}</textarea>
-              @error('description') <div class="invalid-feedback">{{ $message }}</div> @enderror
-            </div>
-
-            <div class="col-md-4">
-              <label class="form-label">Price (IDR)</label>
-              <input type="number" name="price_idr" min="0"
-                     class="form-control @error('price_idr') is-invalid @enderror"
-                     value="{{ old('price_idr', $track->price_idr) }}">
-              @error('price_idr') <div class="invalid-feedback">{{ $message }}</div> @enderror
-            </div>
-
-            <div class="col-md-4">
-              <label class="form-label">Duration (seconds)</label>
-              <input type="number" name="duration_seconds" min="0"
-                     class="form-control @error('duration_seconds') is-invalid @enderror"
-                     value="{{ old('duration_seconds', $track->duration_seconds) }}">
-              @error('duration_seconds') <div class="invalid-feedback">{{ $message }}</div> @enderror
-            </div>
-
-            <div class="col-md-4">
-              <label class="form-label">Release Date</label>
-              <input type="date" name="release_date"
-                     class="form-control @error('release_date') is-invalid @enderror"
-                     value="{{ old('release_date', optional($track->release_date)->format('Y-m-d')) }}">
-              @error('release_date') <div class="invalid-feedback">{{ $message }}</div> @enderror
-            </div>
-
-            <div class="col-12">
-              <div class="form-check form-switch">
-                <input class="form-check-input" type="checkbox" id="is_published" name="is_published"
-                       {{ old('is_published', $track->is_published) ? 'checked' : '' }}>
+            <div class="form-check form-switch">
+                <input class="form-check-input" type="checkbox" id="is_published" name="is_published" value="1" {{ $track->is_published ? 'checked' : '' }}>
                 <label class="form-check-label" for="is_published">Published</label>
-              </div>
-              @error('is_published') <div class="text-danger small">{{ $message }}</div> @enderror
             </div>
-          </div>
         </div>
 
-        {{-- RIGHT: Files & Preview --}}
-        <div class="col-12 col-lg-4">
-          <div class="border rounded p-3 h-100">
-            <h6 class="mb-3">Media Files</h6>
+        {{-- File Replacement --}}
+        <div class="col-md-5">
+            <h5 class="mb-3">Media & Files</h5>
 
-            {{-- Cover --}}
-            <div class="mb-3">
-              <label class="form-label">Cover (jpg/jpeg/png, max 2MB)</label>
-              @php
-                $cover = $track->cover_path ? asset('storage/'.$track->cover_path) : asset('assets/compiled/svg/favicon.svg');
-              @endphp
-              <div class="d-flex align-items-center gap-3">
-                <img src="{{ $cover }}" alt="cover" class="rounded border"
-                     style="width:88px;height:88px;object-fit:cover">
-                <div class="flex-grow-1">
-                  <input type="file" name="cover_path" accept=".jpg,.jpeg,.png"
-                         class="form-control @error('cover_path') is-invalid @enderror">
-                  @error('cover_path') <div class="invalid-feedback">{{ $message }}</div> @enderror
-                  @if($track->cover_path)
-                    <small class="text-muted d-block mt-1">
-                      Current: <code>storage/{{ $track->cover_path }}</code>
-                    </small>
-                  @endif
-                </div>
-              </div>
+            <div class="mb-4 text-center p-3 border rounded">
+                <label class="d-block mb-2 fw-bold text-start">Current Cover</label>
+                {{-- Gunakan Accessor --}}
+                <img src="{{ $track->cover_url }}" class="img-thumbnail mb-2" style="height:150px; object-fit: cover;">
+                <input type="file" name="cover_path" class="form-control form-control-sm" accept="image/*">
+                <small class="text-muted">Upload to replace cover.</small>
             </div>
 
-            {{-- Preview MP3 --}}
-            <div class="mb-3">
-              <label class="form-label">Preview (mp3, max 10MB)</label>
-              @if($track->preview_path)
-                <audio controls preload="none" style="width:100%"
-                       src="{{ asset('storage/'.$track->preview_path) }}"></audio>
-                <small class="text-muted d-block mt-1">
-                  Current: <code>storage/{{ $track->preview_path }}</code>
+            <div class="mb-3 p-3 bg-light border rounded">
+                <label class="fw-bold mb-1">Audio Source</label>
+                
+                {{-- Gunakan Accessor --}}
+                @if($track->preview_url)
+                    <div class="mb-2">
+                        <small class="text-muted">Current Preview:</small>
+                        <audio src="{{ $track->preview_url }}" controls class="w-100 mt-1" style="height: 30px;"></audio>
+                    </div>
+                @endif
+
+                <label class="form-label small fw-bold mt-2">Replace Main File</label>
+                <input type="file" name="bundle_file" class="form-control form-control-sm" accept=".wav,.mp3,.ogg,.flac,.aiff">
+                <small class="text-muted d-block mt-1 lh-sm">
+                    <i class="bi bi-exclamation-circle"></i> Uploading a new file will automatically regenerate metadata & preview.
                 </small>
-              @endif
-              <input type="file" name="preview_path" accept="audio/mpeg"
-                     class="form-control mt-2 @error('preview_path') is-invalid @enderror">
-              @error('preview_path') <div class="invalid-feedback">{{ $message }}</div> @enderror
             </div>
-
-            {{-- Bundle WAV/ZIP --}}
-            <div class="mb-3">
-              <label class="form-label">Bundle (wav/zip, max 200MB)</label>
-              @if($track->bundle_path)
-                <div class="small text-muted mb-1">
-                  Current: <code>storage/{{ $track->bundle_path }}</code>
-                </div>
-              @endif
-              <input type="file" name="bundle_path" accept=".wav,.zip"
-                     class="form-control @error('bundle_path') is-invalid @enderror">
-              @error('bundle_path') <div class="invalid-feedback">{{ $message }}</div> @enderror
-            </div>
-
-            <div class="alert alert-info small mb-0">
-              Upload baru akan <b>mengganti</b> file lama pada kolom yang sama.
-            </div>
-          </div>
         </div>
-      </div>
-    </div>
 
-    <div class="card-footer d-flex justify-content-between">
-      <div>
-        <span class="text-muted">Last updated: {{ $track->updated_at?->format('Y-m-d H:i') ?? '-' }}</span>
-      </div>
-      <div class="d-flex gap-2">
-        <a href="{{ route('tracks.index') }}" class="btn btn-light">Cancel</a>
-        <button type="submit" class="btn btn-primary">
-          <i class="bi bi-save"></i> Save Changes
-        </button>
+        <div class="col-12 mt-4 text-end border-top pt-3">
+            <a href="{{ route('tracks.index') }}" class="btn btn-light me-2">Cancel</a>
+            <button type="submit" class="btn btn-primary"><i class="bi bi-save"></i> Save Changes</button>
+        </div>
       </div>
     </div>
   </form>
-</section>
+</div>
 @endsection

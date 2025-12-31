@@ -3,6 +3,8 @@
 use Illuminate\Support\Facades\Route;
 use App\Http\Controllers\TrackController;
 use App\Http\Controllers\DashboardController;
+use App\Http\Controllers\HomeController;
+use App\Http\Controllers\DiscoverController;
 use App\Http\Controllers\AuthController;
 use App\Http\Controllers\GenreController;
 use App\Http\Controllers\ProfileController;
@@ -15,7 +17,7 @@ use App\Http\Controllers\SoundCategoryController;
 use App\Http\Controllers\SoundTagController;
 use App\Http\Controllers\SoundLicenseController;
 use App\Http\Controllers\SoundSubcategoryController;
-
+use App\Http\Controllers\CartController;
 
 
 
@@ -28,7 +30,27 @@ use App\Http\Controllers\SoundSubcategoryController;
 // =======================
 // Landing page
 // =======================
-Route::get('/', [DashboardController::class, 'index'])->name('home');
+Route::get('/', [HomeController::class, 'index'])->name('home');
+
+/*
+|--------------------------------------------------------------------------
+| USER
+|--------------------------------------------------------------------------
+*/
+Route::get('/discover', [DiscoverController::class, 'index'])
+    ->middleware(['auth'])
+    ->name('discover');
+
+/*
+|--------------------------------------------------------------------------
+| ADMIN / AUTHOR
+|--------------------------------------------------------------------------
+*/
+Route::get('/dashboard', [DashboardController::class, 'index'])
+    ->middleware(['auth'])
+    ->name('dashboard');
+
+
 
 // =======================
 // Auth (Login, Register, Forgot, Reset, Logout)
@@ -58,24 +80,51 @@ Route::post('/logout', [AuthController::class, 'logout'])
     ->middleware('auth')
     ->name('logout');
 
-// =======================
-// Tracks group (custom endpoints + CRUD)
-// =======================
-Route::redirect('/tracks_create', '/tracks/create', 301);
+Route::middleware(['auth'])->group(function () {
 
-Route::middleware(['auth'])->prefix('tracks')->name('tracks.')->group(function () {
-    // Quick search JSON (untuk Select2/autocomplete)
-    Route::get('search/json', [TrackController::class, 'search'])->name('search');
+    // =======================
+    // Cart System (User)
+    // =======================
+    Route::get('/cart', [CartController::class, 'index'])->name('cart.index');
+    Route::post('/cart/add', [CartController::class, 'addToCart'])->name('cart.add');
 
-    // Bulk import (halaman + submit) → hanya admin
-    Route::get('bulk-import', [TrackController::class, 'bulkImport'])->name('bulk.import');
-    Route::post('bulk-import', [TrackController::class, 'bulkImportStore'])->name('bulk.import.store');
 
-    // Toggle publish (aksi cepat) → hanya admin
-    Route::patch('{track}/publish', [TrackController::class, 'togglePublish'])->name('publish');
+    // =======================
+    // Tracks Group
+    // =======================
+    // Redirect lama jika diperlukan
+    Route::redirect('/tracks_create', '/tracks/create', 301);
 
-    // Resource utama (index, create, store, show, edit, update, destroy)
-    Route::resource('/', TrackController::class)->parameters(['' => 'track']);
+    Route::prefix('tracks')->name('tracks.')->group(function () {
+        
+        // --- Custom Routes (Harus didefinisikan SEBELUM Resource/Slug) ---
+
+        // Quick search JSON (jika masih digunakan)
+        Route::get('search/json', [TrackController::class, 'search'])->name('search');
+
+        // Bulk import (Admin)
+        Route::get('bulk-import', [TrackController::class, 'bulkImport'])->name('bulk.import');
+        Route::post('bulk-import', [TrackController::class, 'bulkImportStore'])->name('bulk.import.store');
+
+        // --- Resource Controller dengan Slug Binding ---
+        // Kita mendefinisikan route manual untuk resource agar bisa custom binding {track:slug}
+        // dan menghindari konflik urutan.
+        
+        Route::get('/', [TrackController::class, 'index'])->name('index');
+        Route::get('/create', [TrackController::class, 'create'])->name('create');
+        Route::post('/', [TrackController::class, 'store'])->name('store');
+        
+        // Route dengan parameter {track:slug}
+        Route::get('/{track:slug}', [TrackController::class, 'show'])->name('show');
+        Route::get('/{track:slug}/edit', [TrackController::class, 'edit'])->name('edit');
+        Route::put('/{track:slug}', [TrackController::class, 'update'])->name('update');
+        Route::delete('/{track:slug}', [TrackController::class, 'destroy'])->name('destroy');
+
+        // Custom Action pada specific track
+        Route::patch('/{track:slug}/publish', [TrackController::class, 'publish'])->name('publish');
+        Route::get('/{track:slug}/download', [TrackController::class, 'download'])->name('download');
+    });
+
 });
 
 // =======================
@@ -189,4 +238,25 @@ Route::middleware(['auth'])->group(function () {
     )->name('sound_subcategories.byCategory');
 
 });
+    
 
+Route::get('/soundscoring', function () {
+    return redirect()->route('sound_effects.browse', ['category' => 'soundscoring']);
+})->name('soundscoring');
+
+Route::get('/ambience', function () {
+    return redirect()->route('sound_effects.browse', ['category' => 'ambience']);
+})->name('ambience');
+
+Route::get('/soundscape', function () {
+    return redirect()->route('sound_effects.browse', ['category' => 'soundscape']);
+})->name('soundscape');
+
+Route::get('/foley', function () {
+    return redirect()->route('sound_effects.browse', ['category' => 'foley']);
+})->name('foley');
+
+
+Route::middleware(['auth', 'can:admin-only'])->prefix('admin')->name('admin.')->group(function () {
+    Route::resource('plans', \App\Http\Controllers\Admin\SubscriptionPlanController::class);
+});

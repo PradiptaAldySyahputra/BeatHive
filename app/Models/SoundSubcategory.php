@@ -10,12 +10,16 @@ class SoundSubcategory extends Model
     use HasFactory;
 
     protected $table = 'sound_subcategories';
+    
+    // TAMBAHKAN BARIS INI
+    public $timestamps = false;
 
     // kolom yang boleh diisi mass-assignment
     protected $fillable = [
         'category_id',
         'name',
         'slug',
+        // JANGAN tambahkan created_at, updated_at di sini
     ];
 
     /**

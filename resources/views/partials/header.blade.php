@@ -49,6 +49,7 @@
             <ul class="dropdown-menu dropdown-menu-end shadow-lg" aria-labelledby="topbarUserDropdown">
               <li><a class="dropdown-item" href="{{ Route::has('profile.index') ? route('profile.index') : '#' }}">My Account</a></li>
               <li><a class="dropdown-item" href="{{ Route::has('settings') ? route('settings') : '#' }}">Settings</a></li>
+              <li><a class="dropdown-item" href="{{ Route::has('pricing.index') ? route('pricing.index') : '#' }}">Pricing</a></li>
               <li><hr class="dropdown-divider" /></li>
               <li>
                 <form action="{{ Route::has('logout') ? route('logout') : '#' }}" method="POST">
@@ -65,6 +66,4 @@
       </div>
     </div>
   </div>
-
-  {{-- ========================= NAVBAR ========================= --}}
   

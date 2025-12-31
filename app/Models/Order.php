@@ -1,80 +1,29 @@
 <?php
-
 namespace App\Models;
-
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 
-class Order extends Model
-{
+class Order extends Model {
     use HasFactory;
-
-    // Package types
-    const PACKAGE_BASIC = 'basic';
-    const PACKAGE_ENTREPRENEUR = 'entrepreneur';
-    const PACKAGE_PROFESSIONAL = 'professional';
-
-    // Status types
-    const STATUS_PENDING = 'pending';
+    
+    // Status & Package Constants
     const STATUS_SUCCESS = 'success';
-    const STATUS_FAILED = 'failed';
-    const STATUS_EXPIRED = 'expired';
-    const STATUS_CANCELED = 'canceled';
+    const STATUS_PENDING = 'pending';
 
     protected $fillable = [
-        'user_id',
-        'order_id', 
-        'package',
-        'amount',
-        'status',
-        'snap_token',
-        'midtrans_response'
+        'user_id', 'order_id', 'type', 'package', 
+        'amount', 'status', 'snap_token', 'midtrans_response'
     ];
 
     protected $casts = [
-        'midtrans_response' => 'array',
+        'midtrans_response' => 'array', 
         'amount' => 'decimal:2'
     ];
 
-    public function user()
-    {
-        return $this->belongsTo(User::class);
-    }
+    public function user() { return $this->belongsTo(User::class); }
+    public function items() { return $this->hasMany(OrderItem::class); }
 
-    // Helper method untuk format amount
-    public function getFormattedAmountAttribute()
-    {
-        return 'Rp ' . number_format($this->amount, 0, ',', '.');
-    }
-
-    // Get package price
-    public static function getPackagePrice($package)
-    {
-        $prices = [
-            self::PACKAGE_BASIC => 0,
-            self::PACKAGE_ENTREPRENEUR => 159000,
-            self::PACKAGE_PROFESSIONAL => 299000
-        ];
-
-        return $prices[$package] ?? 0;
-    }
-
-    // Mark as success
-    public function markAsSuccess()
-    {
-        $this->update(['status' => self::STATUS_SUCCESS]);
-        
-        // Aktifkan paket user
-        $this->user->update([
-            'package' => $this->package,
-            'package_activated_at' => now(),
-            'package_expires_at' => now()->addMonth() // 1 bulan
-        ]);
-    }
-
-    // Mark as failed
-    public function markAsFailed()
-    {
-        $this->update(['status' => self::STATUS_FAILED]);
-    }
+    // Helpers
+    public function isSubscription() { return $this->type === 'subscription'; }
+    public function isPurchase() { return $this->type === 'purchase'; }
 }

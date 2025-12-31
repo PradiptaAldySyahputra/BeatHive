@@ -4,348 +4,284 @@ namespace App\Http\Controllers;
 
 use App\Models\Track;
 use App\Models\Genre;
+use App\Models\SoundLicense;
 use Illuminate\Http\Request;
 use Illuminate\Support\Str;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
-use Illuminate\Validation\Rule;
+use Illuminate\Support\Facades\Auth;
 
 class TrackController extends Controller
 {
-    /**
-     * List tracks + filter ringan:
-     * - ?q=keyword (title/artist/tags)
-     * - ?genre=ID
-     * - ?published=1|0
-     * - ?per_page=50 (10-200)
-     */
+    // ... index, create, show, edit (sama seperti sebelumnya) ...
+
     public function index(Request $request)
     {
-        $q         = (string) $request->query('q', '');
-        $genreId   = $request->integer('genre');
-        $published = $request->has('published') ? (int) $request->query('published') : null;
-        $perPage   = max(10, min(200, (int) $request->query('per_page', 50)));
+        $q = $request->query('q');
+        $genreId = $request->query('genre');
+        $published = $request->query('published');
+        $perPage = $request->query('per_page', 10);
 
-        $tracks = Track::with('genre')
-            ->when($q !== '', function ($s) use ($q) {
-                $s->where(function ($w) use ($q) {
-                    $w->where('title', 'like', "%{$q}%")
-                      ->orWhere('artist', 'like', "%{$q}%")
-                      ->orWhere('tags', 'like', "%{$q}%");
-                });
-            })
-            ->when($genreId, fn ($s) => $s->where('genre_id', $genreId))
-            ->when(!is_null($published), fn ($s) => $s->where('is_published', $published))
-            ->latest()
-            ->paginate($perPage)
-            ->withQueryString();
+        $query = Track::with('genre')->latest();
 
+        if ($q) {
+            $query->where(function($s) use ($q) {
+                $s->where('title', 'like', "%$q%")
+                  ->orWhere('artist', 'like', "%$q%")
+                  ->orWhere('tags', 'like', "%$q%");
+            });
+        }
+        if ($genreId) $query->where('genre_id', $genreId);
+        if ($published !== null && $published !== '') $query->where('is_published', $published);
+
+        $tracks = $query->paginate($perPage)->withQueryString();
         $genres = Genre::orderBy('name')->get();
 
         return view('tracks.index', compact('tracks', 'genres', 'q', 'genreId', 'published', 'perPage'));
     }
 
-    /** Form create */
     public function create()
     {
         $genres = Genre::orderBy('name')->get();
         return view('tracks.create', compact('genres'));
     }
 
-    /** Simpan data baru */
     public function store(Request $request)
     {
-        $data = $this->validateData($request);
-
-        $data['slug']         = $this->makeUniqueSlug($data['title']);
-        $data['is_published'] = $request->boolean('is_published');
+        // 1. Validasi Format Disamakan dengan Sound Effect
+        $request->validate([
+            'title'       => 'required|string|max:255',
+            'artist'      => 'required|string|max:255',
+            'genre_id'    => 'required|exists:genres,id',
+            // Sekarang support banyak format (WAV, MP3, OGG, FLAC, AIFF)
+            'bundle_file' => 'required|mimes:wav,mp3,ogg,flac,aiff|max:51200', // Max 50MB
+            'cover_path'  => 'nullable|image|max:5120',
+        ]);
 
         DB::beginTransaction();
         try {
-            // Upload file (public disk)
-            if ($request->hasFile('cover_path')) {
-                $data['cover_path'] = $request->file('cover_path')->store('covers', 'public');
-            }
-            if ($request->hasFile('preview_path')) {
-                $data['preview_path'] = $request->file('preview_path')->store('previews', 'public');
-            }
-            if ($request->hasFile('bundle_path')) {
-                $data['bundle_path'] = $request->file('bundle_path')->store('bundles', 'public');
+            $slug = Str::slug($request->title) . '-' . Str::random(6);
+            $datePath = date('Y/m');
+            
+            // Setup Folder
+            $pathBundles  = "tracks/bundles/{$datePath}";
+            $pathPreviews = "tracks/previews/{$datePath}";
+            $pathCovers   = "tracks/covers/{$datePath}";
+
+            Storage::disk('public')->makeDirectory($pathBundles);
+            Storage::disk('public')->makeDirectory($pathPreviews);
+            if($request->hasFile('cover_path')) Storage::disk('public')->makeDirectory($pathCovers);
+
+            // 2. Simpan File Utama (Master File)
+            $file = $request->file('bundle_file');
+            $ext  = $file->getClientOriginalExtension();
+            $bundleName = "{$slug}.{$ext}";
+            
+            // Simpan ke storage
+            $bundlePath = Storage::disk('public')->putFileAs($pathBundles, $file, $bundleName);
+            $absolutePath = Storage::disk('public')->path($bundlePath);
+
+            // 3. Generate Preview MP3 (Apapun inputnya, output preview tetap MP3)
+            $previewName = "{$slug}_preview.mp3";
+            $previewRel  = "{$pathPreviews}/{$previewName}";
+            $previewAbs  = Storage::disk('public')->path($previewRel);
+            
+            // Command FFMPEG: Convert input -> MP3 128k
+            shell_exec("ffmpeg -y -i " . escapeshellarg($absolutePath) . " -c:a libmp3lame -b:a 128k -ac 2 -ar 44100 " . escapeshellarg($previewAbs) . " 2>&1");
+            
+            // 4. Analisis Metadata (Durasi, BPM, Key)
+            $duration = 0;
+            $detectedBpm = null;
+            $detectedKey = null;
+
+            // Ambil semua info format & tags dalam bentuk JSON
+            $jsonMeta = shell_exec("ffprobe -v quiet -print_format json -show_format -show_streams " . escapeshellarg($absolutePath));
+            $metaData = json_decode($jsonMeta, true);
+
+            // A. Ambil Durasi
+            if (isset($metaData['format']['duration'])) {
+                $duration = (float) $metaData['format']['duration'];
             }
 
-            Track::create($data);
+            // B. Coba Ambil BPM & Key dari ID3 Tags (Jika User Kosongkan Input)
+            // FFprobe membaca tags seperti 'TBPM', 'TKEY', 'bpm', 'initial_key'
+            $tags = $metaData['format']['tags'] ?? [];
+            
+            // Cek BPM di tags
+            if (isset($tags['TBPM'])) $detectedBpm = (int)$tags['TBPM'];
+            elseif (isset($tags['bpm'])) $detectedBpm = (int)$tags['bpm'];
+
+            // Cek Key di tags
+            if (isset($tags['TKEY'])) $detectedKey = $tags['TKEY'];
+            elseif (isset($tags['initial_key'])) $detectedKey = $tags['initial_key'];
+            elseif (isset($tags['key'])) $detectedKey = $tags['key'];
+
+            // Prioritas: Input User > Metadata Otomatis
+            $finalBpm = $request->filled('bpm') ? $request->bpm : $detectedBpm;
+            $finalKey = $request->filled('musical_key') ? $request->musical_key : $detectedKey;
+
+            // 5. Simpan Cover
+            $coverPath = null;
+            if ($request->hasFile('cover_path')) {
+                $coverPath = $request->file('cover_path')->store($pathCovers, 'public');
+            }
+
+            // 6. Simpan DB
+            Track::create([
+                'user_id'          => Auth::id() ?? 1,
+                'genre_id'         => $request->genre_id,
+                'title'            => $request->title,
+                'slug'             => $slug,
+                'artist'           => $request->artist,
+                'bpm'              => $finalBpm, // Simpan hasil deteksi/input
+                'musical_key'      => $finalKey, // Simpan hasil deteksi/input
+                'mood'             => $request->mood,
+                'tags'             => $request->tags,
+                'description'      => $request->description,
+                'duration_seconds' => $duration,
+                'is_published'     => $request->boolean('is_published'),
+                
+                'bundle_path'      => $bundlePath,
+                'preview_path'     => $previewRel,
+                'cover_path'       => $coverPath,
+                
+                'release_date'     => $request->release_date ?? now(),
+            ]);
 
             DB::commit();
-            return redirect()->route('tracks.index')->with('success', 'Track berhasil ditambahkan');
+            
+            // Pesan sukses dengan info tambahan
+            $msg = 'Track uploaded successfully!';
+            if(!$request->filled('bpm') && $detectedBpm) $msg .= " (Auto-detected BPM: $detectedBpm)";
+            
+            return redirect()->route('tracks.index')->with('success', $msg);
+
         } catch (\Throwable $e) {
             DB::rollBack();
-            // cleanup file jika ada
-            foreach (['cover_path', 'preview_path', 'bundle_path'] as $col) {
-                if (!empty($data[$col])) {
-                    Storage::disk('public')->delete($data[$col]);
-                }
-            }
-            throw $e;
+            if(isset($bundlePath)) Storage::disk('public')->delete($bundlePath);
+            return back()->withInput()->withErrors(['msg' => $e->getMessage()]);
         }
     }
 
-    /** Detail track */
     public function show(Track $track)
     {
         $track->load('genre');
-        return view('tracks.show', compact('track'));
+        $licenses = SoundLicense::orderBy('sort_order', 'asc')->get();
+        return view('tracks.show', compact('track', 'licenses'));
     }
 
-    /** Form edit */
     public function edit(Track $track)
     {
-        $track->load('genre');
         $genres = Genre::orderBy('name')->get();
         return view('tracks.edit', compact('track', 'genres'));
     }
 
-    /** Update data */
     public function update(Request $request, Track $track)
     {
-        $data = $this->validateData($request, isUpdate: true);
-        $data['is_published'] = $request->boolean('is_published');
+        // Update validasi juga: izinkan format lain
+        $request->validate([
+            'title'       => 'required|string|max:255',
+            'artist'      => 'required|string|max:255',
+            'genre_id'    => 'required|exists:genres,id',
+            'bundle_file' => 'nullable|mimes:wav,mp3,ogg,flac,aiff|max:51200',
+            'cover_path'  => 'nullable|image|max:5120',
+        ]);
+
+        $data = $request->only(['title', 'artist', 'genre_id', 'bpm', 'musical_key', 'mood', 'tags', 'description', 'release_date', 'is_published']);
 
         DB::beginTransaction();
         try {
-            // (opsional) ganti slug saat title berubah:
-            // if (!empty($data['title']) && $data['title'] !== $track->title) {
-            //     $data['slug'] = $this->makeUniqueSlug($data['title']);
-            // }
+            // Logic Ganti Audio (Copy dari Store, sesuaikan delete)
+            if ($request->hasFile('bundle_file')) {
+                if ($track->bundle_path) Storage::disk('public')->delete($track->bundle_path);
+                if ($track->preview_path) Storage::disk('public')->delete($track->preview_path);
 
-            // Replace file lama jika upload baru
+                $datePath = date('Y/m');
+                $file = $request->file('bundle_file');
+                $ext = $file->getClientOriginalExtension();
+                $bundleName = "{$track->slug}_v".time().".{$ext}";
+                
+                $pathBundles  = "tracks/bundles/{$datePath}";
+                $pathPreviews = "tracks/previews/{$datePath}";
+                Storage::disk('public')->makeDirectory($pathBundles);
+                Storage::disk('public')->makeDirectory($pathPreviews);
+
+                $bundlePath = Storage::disk('public')->putFileAs($pathBundles, $file, $bundleName);
+                $absolutePath = Storage::disk('public')->path($bundlePath);
+
+                $previewName = "{$track->slug}_preview_v".time().".mp3";
+                $previewRel = "{$pathPreviews}/{$previewName}";
+                $previewAbs = Storage::disk('public')->path($previewRel);
+                
+                shell_exec("ffmpeg -y -i " . escapeshellarg($absolutePath) . " -c:a libmp3lame -b:a 128k -ac 2 -ar 44100 " . escapeshellarg($previewAbs) . " 2>&1");
+
+                // Update Durasi & Coba baca Metadata lagi
+                $jsonMeta = shell_exec("ffprobe -v quiet -print_format json -show_format " . escapeshellarg($absolutePath));
+                $metaData = json_decode($jsonMeta, true);
+                
+                if (isset($metaData['format']['duration'])) {
+                    $data['duration_seconds'] = (float) $metaData['format']['duration'];
+                }
+
+                // Cek tags jika user tidak input manual di update form
+                $tags = $metaData['format']['tags'] ?? [];
+                if(!$request->filled('bpm')) {
+                    if (isset($tags['TBPM'])) $data['bpm'] = (int)$tags['TBPM'];
+                    elseif (isset($tags['bpm'])) $data['bpm'] = (int)$tags['bpm'];
+                }
+                if(!$request->filled('musical_key')) {
+                    if (isset($tags['TKEY'])) $data['musical_key'] = $tags['TKEY'];
+                    elseif (isset($tags['initial_key'])) $data['musical_key'] = $tags['initial_key'];
+                }
+
+                $data['bundle_path'] = $bundlePath;
+                $data['preview_path'] = $previewRel;
+            }
+
             if ($request->hasFile('cover_path')) {
                 if ($track->cover_path) Storage::disk('public')->delete($track->cover_path);
-                $data['cover_path'] = $request->file('cover_path')->store('covers', 'public');
-            }
-            if ($request->hasFile('preview_path')) {
-                if ($track->preview_path) Storage::disk('public')->delete($track->preview_path);
-                $data['preview_path'] = $request->file('preview_path')->store('previews', 'public');
-            }
-            if ($request->hasFile('bundle_path')) {
-                if ($track->bundle_path) Storage::disk('public')->delete($track->bundle_path);
-                $data['bundle_path'] = $request->file('bundle_path')->store('bundles', 'public');
+                $pathCovers = "tracks/covers/" . date('Y/m');
+                $data['cover_path'] = $request->file('cover_path')->store($pathCovers, 'public');
             }
 
             $track->update($data);
-
             DB::commit();
-            return redirect()->route('tracks.index')->with('success', 'Track berhasil diperbarui');
+            return redirect()->route('tracks.index')->with('success', 'Track updated successfully!');
         } catch (\Throwable $e) {
             DB::rollBack();
-            // kalau file baru sudah tersimpan tapi gagal update, hapus file baru
-            foreach (['cover_path', 'preview_path', 'bundle_path'] as $col) {
-                if (isset($data[$col]) && $data[$col] !== $track->getOriginal($col)) {
-                    Storage::disk('public')->delete($data[$col]);
-                }
-            }
-            throw $e;
+            return back()->withInput()->withErrors(['msg' => 'Update failed: ' . $e->getMessage()]);
         }
     }
 
-    /** Hapus data */
     public function destroy(Track $track)
     {
-        DB::beginTransaction();
-        try {
-            foreach (['cover_path', 'preview_path', 'bundle_path'] as $col) {
-                if ($track->$col) {
-                    Storage::disk('public')->delete($track->$col);
-                }
-            }
-            $track->delete();
-
-            DB::commit();
-            return redirect()->route('tracks.index')->with('success', 'Track berhasil dihapus');
-        } catch (\Throwable $e) {
-            DB::rollBack();
-            throw $e;
-        }
+        if ($track->bundle_path) Storage::disk('public')->delete($track->bundle_path);
+        if ($track->preview_path) Storage::disk('public')->delete($track->preview_path);
+        if ($track->cover_path) Storage::disk('public')->delete($track->cover_path);
+        $track->delete();
+        return redirect()->route('tracks.index')->with('success', 'Track deleted.');
     }
 
-    /** JSON quick search: GET /tracks/search/json?q=... */
-    public function search(Request $request)
-    {
-        $q = (string) $request->query('q', '');
-        $rows = Track::query()
-            ->when($q !== '', function ($s) use ($q) {
-                $s->where(function ($w) use ($q) {
-                    $w->where('title', 'like', "%{$q}%")
-                      ->orWhere('artist', 'like', "%{$q}%")
-                      ->orWhere('tags', 'like', "%{$q}%");
-                });
-            })
-            ->orderBy('title')
-            ->limit(20)
-            ->get(['id', 'title', 'artist', 'slug']);
-
-        return response()->json([
-            'data' => $rows->map(fn ($r) => [
-                'id'     => $r->id,
-                'title'  => $r->title,
-                'artist' => $r->artist,
-                'slug'   => $r->slug,
-                'text'   => "{$r->title} — {$r->artist}",
-            ]),
-        ]);
-    }
-
-    /** Halaman bulk import */
-    public function bulkImport()
-    {
-        return view('tracks.bulk-import');
-    }
-
-    /**
-     * Proses bulk import CSV
-     * Header minimal: title, artist, genre_id, price_idr
-     * Urutan kolom bebas (dibaca via header)
-     */
-    public function bulkImportStore(Request $request)
-    {
-        $request->validate([
-            'file' => ['required', 'file', 'mimes:csv,txt', 'max:20480'],
-        ]);
-
-        $path = $request->file('file')->store('temp', 'local');
-        $full = storage_path("app/{$path}");
-
-        $handle = fopen($full, 'r');
-        if (!$handle) {
-            return back()->with('error', 'Gagal membuka file.');
-        }
-
-        $success = 0;
-        $skipped = 0;
-
-        DB::beginTransaction();
-        try {
-            // Baca header
-            $header = fgetcsv($handle);
-            if (!$header) {
-                fclose($handle);
-                throw new \RuntimeException('Header CSV tidak ditemukan.');
-            }
-            $header = array_map(fn ($h) => Str::slug(trim($h), '_'), $header);
-
-            // Posisi kolom (case-insensitive)
-            $col = [
-                'title'     => array_search('title', $header, true),
-                'artist'    => array_search('artist', $header, true),
-                'genre_id'  => array_search('genre_id', $header, true),
-                'price_idr' => array_search('price_idr', $header, true),
-            ];
-
-            if ($col['title'] === false || $col['artist'] === false || $col['genre_id'] === false) {
-                fclose($handle);
-                throw new \RuntimeException('Kolom wajib: title, artist, genre_id. (price_idr opsional)');
-            }
-
-            while (($row = fgetcsv($handle)) !== false) {
-                // trim semua kolom
-                $row = array_map(fn ($v) => is_string($v) ? trim($v) : $v, $row);
-
-                $title    = $row[$col['title']] ?? null;
-                $artist   = $row[$col['artist']] ?? null;
-                $genreId  = $row[$col['genre_id']] ?? null;
-                $priceIdr = $col['price_idr'] !== false ? ($row[$col['price_idr']] ?? null) : null;
-
-                if (!$title || !$artist || !$genreId) {
-                    $skipped++;
-                    continue;
-                }
-
-                Track::create([
-                    'title'        => $title,
-                    'artist'       => $artist,
-                    'genre_id'     => (int) $genreId,
-                    'price_idr'    => (int) ($priceIdr ?? 0),
-                    'slug'         => $this->makeUniqueSlug($title),
-                    'is_published' => false,
-                ]);
-
-                $success++;
-            }
-
-            fclose($handle);
-            DB::commit();
-        } catch (\Throwable $e) {
-            if (is_resource($handle)) fclose($handle);
-            DB::rollBack();
-            @unlink($full);
-            throw $e;
-        }
-
-        @unlink($full);
-
-        $msg = "Bulk import selesai: {$success} baris sukses";
-        if ($skipped > 0) $msg .= ", {$skipped} baris diskip";
-        $msg .= '.';
-
-        return redirect()->route('tracks.index')->with('success', $msg);
-    }
-
-    /** Toggle publish cepat (support AJAX) */
-    public function togglePublish(Track $track)
+    public function publish(Track $track)
     {
         $track->is_published = !$track->is_published;
         $track->save();
-
+        
         if (request()->wantsJson()) {
             return response()->json([
-                'id'           => $track->id,
-                'is_published' => (bool) $track->is_published,
-                'message'      => $track->is_published ? 'Track dipublish.' : 'Track di-unpublish.',
+                'success' => true,
+                'is_published' => (bool)$track->is_published
             ]);
         }
-
-        return back()->with('success', $track->is_published ? 'Track dipublish.' : 'Track di-unpublish.');
+        return back()->with('success', 'Status changed.');
     }
-
-    /** Rules validasi untuk store & update */
-    private function validateData(Request $request, bool $isUpdate = false): array
-    {
-        return $request->validate([
-            'title'            => ['required', 'string', 'max:255'],
-            'artist'           => ['required', 'string', 'max:255'],
-            'genre_id'         => ['required', Rule::exists('genres', 'id')],
-            'bpm'              => ['nullable', 'integer', 'min:40', 'max:220'],
-            'musical_key'      => ['nullable', 'string', 'max:8'],
-            'mood'             => ['nullable', 'string', 'max:100'],
-            'tags'             => ['nullable', 'string', 'max:255'],
-            'description'      => ['nullable', 'string'],
-            'price_idr'        => ['nullable', 'integer', 'min:0'],
-            'duration_seconds' => ['nullable', 'integer', 'min:0'],
-            'release_date'     => ['nullable', 'date'],
-            'is_published'     => ['nullable', 'boolean'],
-
-            // files
-            'cover_path'   => ['nullable', 'image', 'mimes:jpg,jpeg,png', 'max:2048'],   // 2MB
-            'preview_path' => ['nullable', 'mimetypes:audio/mpeg', 'max:10240'],         // 10MB mp3
-            'bundle_path'  => ['nullable', 'mimes:wav,zip', 'max:204800'],               // 200MB
-        ]);
-    }
-
-    /** Generator slug unik */
-    private function makeUniqueSlug(string $title): string
-    {
-        $base = Str::slug($title) ?: 'track';
-        $slug = $base;
-
-        $tries = 0;
-        while (Track::where('slug', $slug)->exists()) {
-            $suffix = substr(Str::random(6), 0, 6);
-            $slug = "{$base}-{$suffix}";
-            if (++$tries > 10) {
-                $slug = "{$base}-".Str::random(8);
-                break;
-            }
-        }
-
-        return $slug;
+    
+    public function bulkImport() { return view('tracks.bulk'); }
+    public function bulkImportStore() { return back(); }
+    public function download() { return back(); }
+    public function search(Request $request) {
+        $q = $request->q;
+        $data = Track::where('title', 'like', "%$q%")->limit(10)->get(['id', 'title', 'artist']);
+        return response()->json($data);
     }
 }
